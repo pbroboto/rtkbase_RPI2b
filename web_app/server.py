@@ -1298,7 +1298,7 @@ def startGnssLogging():
     os.makedirs(GNSS_LOG_DIR, exist_ok=True)
     from datetime import datetime
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    gnss_log_filename = "GNSS_{}.obs".format(timestamp)
+    gnss_log_filename = "GNSS_{}.bin".format(timestamp)    # .bin (raw Unicore binary), not .obs: that is the RINEX observation extension
     output_path = os.path.join(GNSS_LOG_DIR, gnss_log_filename)
     cmd = ["/usr/local/bin/str2str", "-in", "serial://{}:{}".format(GNSS_DEVICE.replace("/dev/", ""), GNSS_BAUD), "-out", "file://{}".format(output_path)]
     try:
@@ -1332,7 +1332,7 @@ def stopGnssLogging():
 def getGnssLogsList():
     os.makedirs(GNSS_LOG_DIR, exist_ok=True)
     files = []
-    for filepath in sorted([f for pattern in ("GNSS_*.obs", "GNSS_*_RINEX.zip") for f in glob.glob(os.path.join(GNSS_LOG_DIR, pattern))], reverse=True):
+    for filepath in sorted([f for pattern in ("GNSS_*.bin", "GNSS_*.obs", "GNSS_*_RINEX.zip") for f in glob.glob(os.path.join(GNSS_LOG_DIR, pattern))], reverse=True):
         filename = os.path.basename(filepath)
         size_mb = round(os.path.getsize(filepath) / (1024 * 1024), 2)
         files.append({"name": filename, "size": size_mb})
@@ -1401,10 +1401,10 @@ def gnssLogNameOk(name):
     """True only for a plain log file name as listed by the GNSS Logs page (no folders, no '..')."""
     import re
     return (isinstance(name, str) and os.path.basename(name) == name
-            and re.fullmatch(r"GNSS_[A-Za-z0-9._-]+\.(obs|zip)", name) is not None)
+            and re.fullmatch(r"GNSS_[A-Za-z0-9._-]+\.(bin|obs|zip)", name) is not None)
 
 def _convert_gnss_log(name, marker):
-    """Background task: convbin -r unicore <name>.obs -> <name stem>_RINEX.zip (obs + nav) in GNSS_LOG_DIR."""
+    """Background task: convbin -r unicore <name>.bin -> <name stem>_RINEX.zip (obs + nav) in GNSS_LOG_DIR."""
     global gnss_convert_running
     import re
     import zipfile
@@ -1416,8 +1416,8 @@ def _convert_gnss_log(name, marker):
         for stale in glob.glob(os.path.join(GNSS_LOG_DIR, ".rinex_*")):
             if time.time() - os.path.getmtime(stale) > 3600:
                 shutil.rmtree(stale, ignore_errors=True)
-        if not gnssLogNameOk(name) or not name.endswith(".obs"):
-            raise ValueError("only GNSS_*.obs logs can be converted")
+        if not gnssLogNameOk(name) or not name.endswith((".bin", ".obs")):
+            raise ValueError("only GNSS_*.bin (or older GNSS_*.obs) logs can be converted")
         if marker and re.fullmatch(r"[A-Za-z0-9_-]{1,60}", marker) is None:
             raise ValueError("marker name: use only letters, digits, '-' and '_' (max 60 characters)")
         src = os.path.join(GNSS_LOG_DIR, name)

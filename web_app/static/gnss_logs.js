@@ -150,7 +150,7 @@ $(document).ready(function () {
             downloadImg.setAttribute("height", "25");
         actionDownloadElt.appendChild(downloadImg);
 
-        // "RINEX" button: only for raw .obs logs, not for the converted zip files
+        // "RINEX" button: only for raw logs (.bin, or older .obs), not for the converted zip files
         var actionConvertElt = document.createElement("a");
         actionConvertElt.href = "#";
         actionConvertElt.setAttribute("title", "convert to RINEX (obs + nav, zipped)");
@@ -169,7 +169,7 @@ $(document).ready(function () {
         var files = msg.files;
         for (var log of files) {
             actionDownloadElt.href = "/gnss_logs/download/" + log.name;
-            var convertible = /\.obs$/.test(log.name);
+            var convertible = /\.(bin|obs)$/.test(log.name);
             log['actions'] = (convertible ? actionConvertElt.outerHTML : "") + actionDownloadElt.outerHTML + actionDeleteElt.outerHTML;
         }
 
