@@ -19,7 +19,7 @@ function rxDeltaH() {
 
 function rxUpdate() {
     var slant = document.getElementById("rx-mode-s").checked;
-    document.getElementById("rx-slant-fields").style.display = slant ? "inline" : "none";
+    document.getElementById("rx-slant-fields").style.display = slant ? "flex" : "none";
     var h = rxDeltaH();
     document.getElementById("rx-delta-out").textContent = isNaN(h) || h < 0 ? "check the slant values" :
         h.toFixed(4) + " / " + rxNum("rx-east").toFixed(4) + " / " + rxNum("rx-north").toFixed(4) + " m";
