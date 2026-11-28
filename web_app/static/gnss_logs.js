@@ -161,10 +161,17 @@ $(document).ready(function () {
         // "RINEX" button: only for raw logs (.bin, or older .obs), not for the converted zip files
         var actionConvertElt = document.createElement("a");
         actionConvertElt.href = "#";
-        actionConvertElt.setAttribute("title", "convert to RINEX (obs + nav, zipped)");
+        actionConvertElt.setAttribute("title", "Convert to Rinex");
         actionConvertElt.setAttribute("id", "gnsslog_convert");
-        actionConvertElt.classList.add("btn", "btn-sm", "btn-outline-primary", "mx-1");
-        actionConvertElt.textContent = "RINEX";
+        actionConvertElt.classList.add("mx-1");
+            // same pencil icon and wording as the PPK Logs page
+            var convertImg = document.createElement("img");
+            convertImg.setAttribute("src", "../static/images/pencil.svg");
+            convertImg.setAttribute("alt", "convert to Rinex");
+            convertImg.setAttribute("title", "Convert to Rinex");
+            convertImg.setAttribute("width", "25");
+            convertImg.setAttribute("height", "25");
+        actionConvertElt.appendChild(convertImg);
 
         // default marker name from the server (NTRIP mountpoint), unless the user already typed one
         var markerElt = document.getElementById("marker-name");

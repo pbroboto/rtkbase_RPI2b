@@ -1426,7 +1426,7 @@ def _convert_gnss_log(name, marker):
         convbin = shutil.which("convbin") or "/usr/local/bin/convbin"
         stem = os.path.splitext(name)[0]
         tmpdir = tempfile.mkdtemp(prefix=".rinex_", dir=GNSS_LOG_DIR)    # on the log drive, not the SD card
-        obs, nav = os.path.join(tmpdir, stem + ".obs"), os.path.join(tmpdir, stem + ".nav")
+        obs, nav = os.path.join(tmpdir, stem + ".rnxobs"), os.path.join(tmpdir, stem + ".nav")   # obs renamed to <stem>.yyO below
         cmd = [convbin, "-r", "unicore", "-v", "3.04", "-od", "-os", "-oi", "-ot"] + \
               _rinex_header_options(marker) + ["-o", obs, "-n", nav, src]
         returncode = _spawn_and_wait(cmd, 1800)
@@ -1434,9 +1434,24 @@ def _convert_gnss_log(name, marker):
         if returncode != 0 or not os.path.isfile(obs) or os.path.getsize(obs) == 0:
             raise RuntimeError("no observations found in this file (convbin exit {}). The log must contain OBSVMB data".format(returncode))
         epochs = 0
+        year = None
         with open(obs, errors="replace") as f:
-            epochs = sum(1 for line in f if line.startswith(">"))
+            for line in f:
+                if line.startswith(">"):
+                    epochs += 1
+                elif year is None and "TIME OF FIRST OBS" in line:
+                    year = int(line.split()[0])
+        # RINEX observation file extension: two-digit year + "O" (.26O, .27O ...), not the vague ".obs"
+        yy = (year or time.gmtime().tm_year) % 100
+        obs_final = os.path.join(tmpdir, "{}.{:02d}O".format(stem, yy))
+        os.rename(obs, obs_final)
+        obs = obs_final
         has_nav = os.path.isfile(nav) and os.path.getsize(nav) > 0
+        if has_nav:
+            # mixed-system navigation file: .yyP (.26P, .27P ...)
+            nav_final = os.path.join(tmpdir, "{}.{:02d}P".format(stem, yy))
+            os.rename(nav, nav_final)
+            nav = nav_final
         zip_name = stem + "_RINEX.zip"
         with zipfile.ZipFile(os.path.join(GNSS_LOG_DIR, zip_name), "w", zipfile.ZIP_DEFLATED) as z:
             z.write(obs, os.path.basename(obs))
