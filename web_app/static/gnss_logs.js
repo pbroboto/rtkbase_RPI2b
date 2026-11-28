@@ -81,6 +81,14 @@ $(document).ready(function () {
     namespace = "/test";
     socket = io.connect(namespace);
 
+    // Marker name: restore the saved one at once, and save every edit as it is typed
+    // (before, it was saved only when RINEX was clicked, so leaving the page lost it).
+    var markerInput = document.getElementById("marker-name");
+    try { markerInput.value = localStorage.getItem("rinex_marker_name") || ""; } catch (err) {}
+    markerInput.addEventListener("input", function () {
+        try { localStorage.setItem("rinex_marker_name", markerInput.value.trim()); } catch (err) {}
+    });
+
     socket.on("connect", function () {
         socket.emit("browser connected", {data: "I'm connected"});
         // Get current logging status and file list on page load
