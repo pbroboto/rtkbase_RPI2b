@@ -196,9 +196,15 @@ $(document).ready(function () {
         var data = JSON.parse(msg);
         var msgElt = document.getElementById("logging-msg");
         if (data.result === "ok") {
-            msgElt.textContent = "RINEX ready: " + data.file + " (" + data.epochs + " epochs)." +
-                (data.nav ? "" : " Warning: no navigation data in this log, so no .nav file. Enable the ephemeris logs (GPSEPHB, ...) on the receiver.") +
-                " Download it from the list.";
+            msgElt.textContent = "RINEX ready: " + data.file + " (" + data.epochs + " epochs), downloading..." +
+                (data.nav ? "" : " Warning: no navigation data in this log, so no .P file. Enable the ephemeris logs (GPSEPHB, ...) on the receiver.");
+            // hand the zip to the browser: it goes to the user's download folder
+            var dl = document.createElement("a");
+            dl.href = "/gnss_logs/download/" + encodeURIComponent(data.file);
+            dl.setAttribute("download", data.file);
+            document.body.appendChild(dl);
+            dl.click();
+            document.body.removeChild(dl);
         } else {
             msgElt.textContent = "RINEX conversion failed for " + data.name + ": " + data.msg;
         }

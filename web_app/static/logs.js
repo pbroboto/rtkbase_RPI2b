@@ -3,8 +3,6 @@ function actionFormatter (value,row,index) {
     return value
 }
 
-const createRinexBtnElt = document.getElementById('create-rinex-button');
-
 window.operateEvents = {
     'click #log_delete': function (e, value, row, index) {
         document.querySelector('#filename').textContent = row.name;
@@ -15,24 +13,21 @@ window.operateEvents = {
         //document.getElementById("confirm-delete-button").dataset.row = row.name;
     },
     'click #log_edit': function(e, value, row, index) {
-        document.querySelector('#filename').textContent = row.name;
-        //console.log(row.format);
-        $('#editModal').modal();
-        createRinexBtnElt.dataset.filename = row.name;
-        //$('#rinex-create-button').data.row = row;
+        e.preventDefault();
+        var marker = document.getElementById("marker-name").value.trim();
+        if (marker && !/^[A-Za-z0-9_-]{1,60}$/.test(marker)) {
+            document.getElementById("rinex-msg").textContent = "Marker name: use only letters, digits, '-' and '_' (max 60 characters)";
+            return;
+        }
+        try { localStorage.setItem("rinex_marker_name", marker); } catch (err) {}
+        document.getElementById("rinex-msg").textContent = "Converting " + row.name + " to RINEX... (this can take a while for large files)";
+        socket.emit("convert ppk log", {name: row.name, marker: marker});
     }
 };
 
 $('#confirm-delete-button').on("click", function (){
     socket.emit("delete log", $('#confirm-delete-button').data.row);
 });
-
-createRinexBtnElt.onclick = function (){
-    socket.emit("rinex conversion", {"filename": createRinexBtnElt.dataset.filename, "rinex-preset" : document.querySelector("#editModal a.active").dataset.rinexPreset});
-    $(this).html('<span class="spinner-border spinner-border-sm"></span> Creating Rinex...');
-    // Cleaning messages if previous conversion failed
-    document.getElementById("rinex-conversion-msg").replaceChildren();
-};
 
 $(document).ready(function () {
 
@@ -54,20 +49,12 @@ $(document).ready(function () {
         console.log('disconnected');
     });
 
-    //Clean edit modal content when closing it
-    $("#editModal").on('hidden.bs.modal', function(){
-        socket.emit("get logs list");
-        var failedTitleElt = document.getElementById("failed_title");
-        if (failedTitleElt != null) {
-            failedTitleElt.remove();
-        };
-        var failedMsgElt = document.getElementById("failed_msg");
-        if (failedMsgElt != null) {
-            failedMsgElt.remove();
-        };
-        document.getElementById("rinex-conversion-msg").replaceChildren();
-        $('#create-rinex-button').html('Create Rinex file');
-      });
+    // Marker name: same saved value as the GNSS Logs page, saved as it is typed
+    var markerInput = document.getElementById("marker-name");
+    try { markerInput.value = localStorage.getItem("rinex_marker_name") || ""; } catch (err) {}
+    markerInput.addEventListener("input", function () {
+        try { localStorage.setItem("rinex_marker_name", markerInput.value.trim()); } catch (err) {}
+    });
 
        // ################" TABLE ##########################"
 
@@ -89,7 +76,7 @@ $(document).ready(function () {
 
         var actionEditElt = document.createElement("a");
         actionEditElt.href = "#";
-        actionEditElt.setAttribute("title", "edit");
+        actionEditElt.setAttribute("title", "Convert to Rinex");
         actionEditElt.setAttribute("id", "log_edit")
         actionEditElt.classList.add("mx-1");
             var editImg = document.createElement("img");
@@ -118,7 +105,8 @@ $(document).ready(function () {
         for (log of msg) {
             actionDownloadElt.href = "/logs/download/" + log.name
             //some download examples : https://pythonise.com/series/learning-flask/sending-files-with-flask
-            log['actions'] = actionDownloadElt.outerHTML + actionEditElt.outerHTML + actionDeleteElt.outerHTML;
+            // pencil = convert to RINEX and download; only raw RTCM3 logs can be converted
+            log['actions'] = actionDownloadElt.outerHTML + (log.format === "RTCM3" ? actionEditElt.outerHTML : "") + actionDeleteElt.outerHTML;
         }
 
         // Updating the table content
@@ -143,58 +131,18 @@ $(document).ready(function () {
             link.remove();
             };
 
-        // server return the raw to rinex result
-        socket.on('rinex ready', function(msg){
-        response = JSON.parse(msg);
-        console.log(response);
-        if (response.result == "success") {           
-            $('#create-rinex-button').html('Create Rinex file');
-            //location.href = "/logs/download/" + response.file;
-            const SuccessTitleElt = document.createElement("h5");
-            SuccessTitleElt.classList.add("text-success");
-            SuccessTitleElt.textContent = "Success!";
-            SuccessTitleElt.id = "success_title";
-            $('#rinex-conversion-msg').append(SuccessTitleElt);
-
-            const SuccessElt = document.createElement("p");
-            SuccessElt.classList.add("text-left");
-            SuccessElt.appendChild(document.createTextNode("Your Rinex file is ready "));
-            var rinexDownBtnElt = document.createElement("a");
-            rinexDownBtnElt.text = "Download it!";
-            //rinexDownBtnElt.href = "/logs/download/" + response.file;
-            //rinexDownBtnElt.target = "_blank";
-            rinexDownBtnElt.setAttribute("title", "download rinex file");
-            rinexDownBtnElt.classList.add("btn", "btn-primary");
-            rinexDownBtnElt.id="download-rinex-btn";
-            SuccessElt.appendChild(rinexDownBtnElt);
-            SuccessElt.id = "success_msg";
-            $('#rinex-conversion-msg').append(SuccessElt);
-            rinexDownBtnElt.onclick = function (){
-                //Using this js function to download, because a <a href=.. disconnect socketio
-                var link = document.createElement("a");
-                link.setAttribute('download', '');
-                link.href = "/logs/download/" + response.file;
-                document.body.appendChild(link);
-                link.click();
-                link.remove();
-            }       
-        }
-        else if (response.result == "failed") {
-            $('#create-rinex-button').html('Create Rinex file');
-            const failedTitleElt = document.createElement("h5");
-            failedTitleElt.classList.add("text-danger");
-            failedTitleElt.textContent = "Failed!";
-            failedTitleElt.id = "failed_title";
-            $('#rinex-conversion-msg').append(failedTitleElt);
-
-            const failedElt = document.createElement("p");
-            failedElt.classList.add("text-left");
-            if (response.msg.includes("more than 1 file")) {
-                failedElt.appendChild(document.createTextNode("There is more than 1 file in the archive you want to convert. The reason could be a power outage or a main service stop/start. Please try with an archive containing only one file"));
-                failedElt.id = "failed_msg";
-            };
-            $('#rinex-conversion-msg').append(failedElt);
-        };
-    });
+        // server returns the RINEX zip: hand it to the browser (user's download folder)
+        socket.on('ppk log converted', function(msg){
+            var data = JSON.parse(msg);
+            var msgElt = document.getElementById("rinex-msg");
+            if (data.result === "ok") {
+                msgElt.textContent = "RINEX ready: " + data.file + " (" + data.epochs + " epochs), downloading..." +
+                    (data.nav ? "" : " Warning: no navigation data in this log, so no .P file.");
+                downloadURI("/logs/download/" + encodeURIComponent(data.file), data.file);
+            } else {
+                msgElt.textContent = "RINEX conversion failed for " + data.name + ": " + data.msg;
+            }
+            socket.emit("get logs list");
+        });
 
 })

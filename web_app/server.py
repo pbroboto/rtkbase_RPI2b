@@ -1332,7 +1332,7 @@ def stopGnssLogging():
 def getGnssLogsList():
     os.makedirs(GNSS_LOG_DIR, exist_ok=True)
     files = []
-    for filepath in sorted([f for pattern in ("GNSS_*.bin", "GNSS_*.obs", "GNSS_*_RINEX.zip") for f in glob.glob(os.path.join(GNSS_LOG_DIR, pattern))], reverse=True):
+    for filepath in sorted([f for pattern in ("GNSS_*.bin", "GNSS_*.obs") for f in glob.glob(os.path.join(GNSS_LOG_DIR, pattern))], reverse=True):
         filename = os.path.basename(filepath)
         size_mb = round(os.path.getsize(filepath) / (1024 * 1024), 2)
         files.append({"name": filename, "size": size_mb})
@@ -1403,70 +1403,128 @@ def gnssLogNameOk(name):
     return (isinstance(name, str) and os.path.basename(name) == name
             and re.fullmatch(r"GNSS_[A-Za-z0-9._-]+\.(bin|obs|zip)", name) is not None)
 
-def _convert_gnss_log(name, marker):
-    """Background task: convbin -r unicore <name>.bin -> <name stem>_RINEX.zip (obs + nav) in GNSS_LOG_DIR."""
-    global gnss_convert_running
+def _make_rinex_zip(fmt, src, stem, marker, zip_path, extra_opts=()):
+    """Shared by the GNSS Logs and PPK Logs pages: convbin -r <fmt> <src> -> <stem>.yyO (+ <stem>.yyP when the
+    log has ephemeris), zipped to zip_path. The work folder is created next to the zip (on the log drive,
+    not the SD card) and always removed. Returns {"epochs": n, "nav": bool}; raises on failure."""
     import re
     import zipfile
-    result = {"name": name}
-    tmpdir = None
-    print("GNSS convert: start {} (marker {!r})".format(name, marker), flush=True)
+    convbin = shutil.which("convbin") or "/usr/local/bin/convbin"
+    tmpdir = tempfile.mkdtemp(prefix=".rinex_", dir=os.path.dirname(zip_path))
     try:
-        # remove temp folders left by an interrupted conversion
-        for stale in glob.glob(os.path.join(GNSS_LOG_DIR, ".rinex_*")):
-            if time.time() - os.path.getmtime(stale) > 3600:
-                shutil.rmtree(stale, ignore_errors=True)
-        if not gnssLogNameOk(name) or not name.endswith((".bin", ".obs")):
-            raise ValueError("only GNSS_*.bin (or older GNSS_*.obs) logs can be converted")
-        if marker and re.fullmatch(r"[A-Za-z0-9_-]{1,60}", marker) is None:
-            raise ValueError("marker name: use only letters, digits, '-' and '_' (max 60 characters)")
-        src = os.path.join(GNSS_LOG_DIR, name)
-        if not os.path.isfile(src):
-            raise ValueError("file not found")
-        convbin = shutil.which("convbin") or "/usr/local/bin/convbin"
-        stem = os.path.splitext(name)[0]
-        tmpdir = tempfile.mkdtemp(prefix=".rinex_", dir=GNSS_LOG_DIR)    # on the log drive, not the SD card
-        obs, nav = os.path.join(tmpdir, stem + ".rnxobs"), os.path.join(tmpdir, stem + ".nav")   # obs renamed to <stem>.yyO below
-        cmd = [convbin, "-r", "unicore", "-v", "3.04", "-od", "-os", "-oi", "-ot"] + \
-              _rinex_header_options(marker) + ["-o", obs, "-n", nav, src]
+        obs, nav = os.path.join(tmpdir, stem + ".rnxobs"), os.path.join(tmpdir, stem + ".nav")   # renamed to .yyO/.yyP below
+        cmd = [convbin, "-r", fmt, "-v", "3.04", "-od", "-os", "-oi", "-ot"] + \
+              _rinex_header_options(marker) + list(extra_opts) + ["-o", obs, "-n", nav, src]
         returncode = _spawn_and_wait(cmd, 1800)
-        print("GNSS convert: convbin exit {}".format(returncode), flush=True)
+        print("RINEX convert: convbin exit {}".format(returncode), flush=True)
         if returncode != 0 or not os.path.isfile(obs) or os.path.getsize(obs) == 0:
-            raise RuntimeError("no observations found in this file (convbin exit {}). The log must contain OBSVMB data".format(returncode))
-        epochs = 0
-        year = None
+            raise RuntimeError("no observations found in this file (convbin exit {})".format(returncode))
+        epochs, year = 0, None
         with open(obs, errors="replace") as f:
             for line in f:
                 if line.startswith(">"):
                     epochs += 1
                 elif year is None and "TIME OF FIRST OBS" in line:
                     year = int(line.split()[0])
-        # RINEX observation file extension: two-digit year + "O" (.26O, .27O ...), not the vague ".obs"
+        # RINEX file extensions: two-digit year + O (observation) / P (mixed-system navigation): .26O .26P, .27O ...
         yy = (year or time.gmtime().tm_year) % 100
         obs_final = os.path.join(tmpdir, "{}.{:02d}O".format(stem, yy))
         os.rename(obs, obs_final)
-        obs = obs_final
+        files = [obs_final]
         has_nav = os.path.isfile(nav) and os.path.getsize(nav) > 0
         if has_nav:
-            # mixed-system navigation file: .yyP (.26P, .27P ...)
             nav_final = os.path.join(tmpdir, "{}.{:02d}P".format(stem, yy))
             os.rename(nav, nav_final)
-            nav = nav_final
+            files.append(nav_final)
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in files:
+                z.write(f, os.path.basename(f))
+        return {"epochs": epochs, "nav": has_nav}
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+def _check_marker(marker):
+    import re
+    if marker and re.fullmatch(r"[A-Za-z0-9_-]{1,60}", marker) is None:
+        raise ValueError("marker name: use only letters, digits, '-' and '_' (max 60 characters)")
+
+def _remove_old_rinex_zips(folder):
+    """The RINEX zip is only a hand-over file for the browser download (not listed): drop earlier ones and stale work folders."""
+    for old in glob.glob(os.path.join(folder, "*_RINEX.zip")):
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+    for stale in glob.glob(os.path.join(folder, ".rinex_*")):
+        if time.time() - os.path.getmtime(stale) > 3600:
+            shutil.rmtree(stale, ignore_errors=True)
+
+def _convert_gnss_log(name, marker):
+    """Background task (GNSS Logs page): <name>.bin (Unicore OBSVMB) -> <stem>_RINEX.zip in GNSS_LOG_DIR."""
+    global gnss_convert_running
+    result = {"name": name}
+    print("GNSS convert: start {} (marker {!r})".format(name, marker), flush=True)
+    try:
+        _remove_old_rinex_zips(GNSS_LOG_DIR)
+        if not gnssLogNameOk(name) or not name.endswith((".bin", ".obs")):
+            raise ValueError("only GNSS_*.bin (or older GNSS_*.obs) logs can be converted")
+        _check_marker(marker)
+        src = os.path.join(GNSS_LOG_DIR, name)
+        if not os.path.isfile(src):
+            raise ValueError("file not found")
+        stem = os.path.splitext(name)[0]
         zip_name = stem + "_RINEX.zip"
-        with zipfile.ZipFile(os.path.join(GNSS_LOG_DIR, zip_name), "w", zipfile.ZIP_DEFLATED) as z:
-            z.write(obs, os.path.basename(obs))
-            if has_nav:
-                z.write(nav, os.path.basename(nav))
-        result.update({"result": "ok", "file": zip_name, "epochs": epochs, "nav": has_nav})
+        info = _make_rinex_zip("unicore", src, stem, marker, os.path.join(GNSS_LOG_DIR, zip_name))
+        result.update({"result": "ok", "file": zip_name}, **info)
     except Exception as e:
         result.update({"result": "error", "msg": str(e)})
         print("GNSS log conversion failed: {}".format(e), flush=True)
     finally:
-        if tmpdir:
-            shutil.rmtree(tmpdir, ignore_errors=True)
         gnss_convert_running = False
-        print("GNSS convert: done {}".format(name), flush=True)
     socketio.emit("gnss log converted", json.dumps(result), namespace="/test")
+
+def _convert_ppk_log(name, marker):
+    """Background task (PPK Logs page): <name>.rtcm3 -> <stem>_RINEX.zip in the PPK log folder."""
+    global gnss_convert_running
+    import re
+    result = {"name": name}
+    print("PPK convert: start {} (marker {!r})".format(name, marker), flush=True)
+    try:
+        folder = rtk.logm.log_path
+        _remove_old_rinex_zips(folder)
+        if re.fullmatch(r"[A-Za-z0-9._-]+\.rtcm3", name) is None or os.path.basename(name) != name:
+            raise ValueError("only .rtcm3 logs can be converted")
+        _check_marker(marker)
+        src = os.path.join(folder, name)
+        if not os.path.isfile(src):
+            raise ValueError("file not found")
+        stem = os.path.splitext(name)[0]
+        zip_name = stem + "_RINEX.zip"
+        extra = []
+        try:
+            opts = rtkbaseconfig.get("ntrip_A", "ntrip_a_receiver_options").strip("'")
+            if opts:
+                extra = ["-ro", opts]
+        except Exception:
+            pass
+        info = _make_rinex_zip("rtcm3", src, stem, marker, os.path.join(folder, zip_name), extra)
+        result.update({"result": "ok", "file": zip_name}, **info)
+    except Exception as e:
+        result.update({"result": "error", "msg": str(e)})
+        print("PPK log conversion failed: {}".format(e), flush=True)
+    finally:
+        gnss_convert_running = False
+    socketio.emit("ppk log converted", json.dumps(result), namespace="/test")
+
+@socketio.on("convert ppk log", namespace="/test")
+def convertPpkLog(row):
+    global gnss_convert_running
+    if gnss_convert_running:
+        socketio.emit("ppk log converted", json.dumps({"result": "error", "name": "", "msg": "another conversion is running"}), namespace="/test")
+        return
+    row = row if isinstance(row, dict) else {}
+    gnss_convert_running = True
+    socketio.start_background_task(_convert_ppk_log, str(row.get("name", "")), str(row.get("marker", "")).strip())
 
 @socketio.on("convert gnss log", namespace="/test")
 def convertGnssLog(row):

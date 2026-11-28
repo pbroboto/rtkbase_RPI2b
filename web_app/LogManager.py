@@ -55,6 +55,9 @@ class LogManager():
             potential_zip_path = os.path.splitext(log)[0] + ".zip"
 
             log_format = self.getLogFormat(log)
+            # RINEX files and the RINEX hand-over zip are not listed: the pencil converts and downloads directly
+            if log_format == "RINEX" or log_name.endswith("_RINEX.zip"):
+                continue
             is_being_converted = True if log == self.log_being_converted else False
 
             self.available_logs.append({
