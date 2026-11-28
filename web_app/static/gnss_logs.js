@@ -11,7 +11,23 @@ function actionFormatter(value, row, index) {
     return value;
 }
 
+// Marker name typed by the user (RINEX header MARKER NAME). Remembered in the browser only.
+function getMarkerName() {
+    return document.getElementById("marker-name").value.trim();
+}
+
 window.operateEvents = {
+    'click #gnsslog_convert': function (e, value, row, index) {
+        e.preventDefault();
+        var marker = getMarkerName();
+        if (marker && !/^[A-Za-z0-9_-]{1,60}$/.test(marker)) {
+            document.getElementById("logging-msg").textContent = "Marker name: use only letters, digits, '-' and '_' (max 60 characters)";
+            return;
+        }
+        try { localStorage.setItem("rinex_marker_name", marker); } catch (err) {}
+        document.getElementById("logging-msg").textContent = "Converting " + row.name + " to RINEX... (this can take a while for large files)";
+        socket.emit("convert gnss log", {name: row.name, marker: marker});
+    },
     'click #gnsslog_delete': function (e, value, row, index) {
         document.querySelector('#filename').textContent = row.name;
         $('#deleteModal').modal();
@@ -134,13 +150,44 @@ $(document).ready(function () {
             downloadImg.setAttribute("height", "25");
         actionDownloadElt.appendChild(downloadImg);
 
-        for (var log of msg) {
+        // "RINEX" button: only for raw .obs logs, not for the converted zip files
+        var actionConvertElt = document.createElement("a");
+        actionConvertElt.href = "#";
+        actionConvertElt.setAttribute("title", "convert to RINEX (obs + nav, zipped)");
+        actionConvertElt.setAttribute("id", "gnsslog_convert");
+        actionConvertElt.classList.add("btn", "btn-sm", "btn-outline-primary", "mx-1");
+        actionConvertElt.textContent = "RINEX";
+
+        // default marker name from the server (NTRIP mountpoint), unless the user already typed one
+        var markerElt = document.getElementById("marker-name");
+        if (!markerElt.value) {
+            var saved = "";
+            try { saved = localStorage.getItem("rinex_marker_name") || ""; } catch (err) {}
+            markerElt.value = saved || msg.default_marker || "";
+        }
+
+        var files = msg.files;
+        for (var log of files) {
             actionDownloadElt.href = "/gnss_logs/download/" + log.name;
-            log['actions'] = actionDownloadElt.outerHTML + actionDeleteElt.outerHTML;
+            var convertible = /\.obs$/.test(log.name);
+            log['actions'] = (convertible ? actionConvertElt.outerHTML : "") + actionDownloadElt.outerHTML + actionDeleteElt.outerHTML;
         }
 
         $('#gnsslogtable').bootstrapTable('removeAll');
-        $('#gnsslogtable').bootstrapTable('load', msg);
+        $('#gnsslogtable').bootstrapTable('load', files);
+    });
+
+    socket.on("gnss log converted", function (msg) {
+        var data = JSON.parse(msg);
+        var msgElt = document.getElementById("logging-msg");
+        if (data.result === "ok") {
+            msgElt.textContent = "RINEX ready: " + data.file + " (" + data.epochs + " epochs)." +
+                (data.nav ? "" : " Warning: no navigation data in this log, so no .nav file. Enable the ephemeris logs (GPSEPHB, ...) on the receiver.") +
+                " Download it from the list.";
+        } else {
+            msgElt.textContent = "RINEX conversion failed for " + data.name + ": " + data.msg;
+        }
+        socket.emit("get gnss logs list");
     });
 
     socket.on("gnss log deleted", function (msg) {

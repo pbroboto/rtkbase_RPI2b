@@ -1332,19 +1332,148 @@ def stopGnssLogging():
 def getGnssLogsList():
     os.makedirs(GNSS_LOG_DIR, exist_ok=True)
     files = []
-    for filepath in sorted(glob.glob(os.path.join(GNSS_LOG_DIR, "*.obs")), reverse=True):
+    for filepath in sorted([f for pattern in ("GNSS_*.obs", "GNSS_*_RINEX.zip") for f in glob.glob(os.path.join(GNSS_LOG_DIR, pattern))], reverse=True):
         filename = os.path.basename(filepath)
         size_mb = round(os.path.getsize(filepath) / (1024 * 1024), 2)
         files.append({"name": filename, "size": size_mb})
-    socketio.emit("available gnss logs", files, namespace="/test")
+    # default marker name for the RINEX header = the NTRIP mountpoint from settings.conf
+    try:
+        default_marker = rtkbaseconfig.get("ntrip_A", "mnt_name_a").strip("'")
+    except Exception:
+        default_marker = ""
+    socketio.emit("available gnss logs", {"files": files, "default_marker": default_marker}, namespace="/test")
+
+gnss_convert_running = False
+
+def _llh_to_ecef_plain(lat, lon, height):
+    """WGS84 geodetic -> ECEF in plain Python. Not coordinate_utils/pyproj on purpose: inside the
+    gevent worker a pyproj call can stall (seen on the sibling Bynav M20 project)."""
+    import math
+    a, f = 6378137.0, 1 / 298.257223563
+    e2 = f * (2 - f)
+    phi, lam = math.radians(lat), math.radians(lon)
+    n = a / math.sqrt(1 - e2 * math.sin(phi) ** 2)
+    return ((n + height) * math.cos(phi) * math.cos(lam),
+            (n + height) * math.cos(phi) * math.sin(lam),
+            (n * (1 - e2) + height) * math.sin(phi))
+
+def _rinex_header_options(marker):
+    """convbin header options: marker name, receiver, antenna and the ECEF position from settings.conf.
+    The Unicore OBSVM log does not contain the station position, so APPROX POSITION XYZ is
+    filled in from the 'position' setting (lat lon ellipsoidal-height)."""
+    def cfg(section, key):
+        try:
+            return rtkbaseconfig.get(section, key).strip("'")
+        except Exception:
+            return ""
+    opts = ["-hc", "RTKBase v{}".format(cfg("general", "version") or "?")]
+    if marker:
+        opts += ["-hm", marker]
+    if cfg("main", "receiver"):
+        opts += ["-hr", "0000/{}/{}".format(cfg("main", "receiver"), cfg("main", "receiver_firmware") or "?")]
+    if cfg("main", "antenna_info"):
+        opts += ["-ha", "0000/{}".format(cfg("main", "antenna_info"))]
+    try:
+        lat, lon, height = (float(v) for v in cfg("main", "position").split()[:3])
+        opts += ["-hp", "/".join("{:.4f}".format(v) for v in _llh_to_ecef_plain(lat, lon, height))]
+    except Exception:
+        print("GNSS convert: no usable 'position' in settings.conf, APPROX POSITION XYZ left at 0", flush=True)
+    return opts
+
+def _spawn_and_wait(cmd, timeout):
+    """Run a command with output discarded; returns its exit code. posix_spawn + waitpid polling
+    (a plain subprocess.Popen can leave a short-lived child unreaped under the gevent worker)."""
+    pid = os.posix_spawn(cmd[0], cmd, os.environ,
+                         file_actions=[(os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0),
+                                       (os.POSIX_SPAWN_DUP2, 1, 2)])
+    deadline = time.time() + timeout
+    while True:
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            return os.waitstatus_to_exitcode(status)
+        if time.time() > deadline:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+            raise RuntimeError("convbin took too long (over {} s)".format(timeout))
+        time.sleep(0.2)
+
+def gnssLogNameOk(name):
+    """True only for a plain log file name as listed by the GNSS Logs page (no folders, no '..')."""
+    import re
+    return (isinstance(name, str) and os.path.basename(name) == name
+            and re.fullmatch(r"GNSS_[A-Za-z0-9._-]+\.(obs|zip)", name) is not None)
+
+def _convert_gnss_log(name, marker):
+    """Background task: convbin -r unicore <name>.obs -> <name stem>_RINEX.zip (obs + nav) in GNSS_LOG_DIR."""
+    global gnss_convert_running
+    import re
+    import zipfile
+    result = {"name": name}
+    tmpdir = None
+    print("GNSS convert: start {} (marker {!r})".format(name, marker), flush=True)
+    try:
+        # remove temp folders left by an interrupted conversion
+        for stale in glob.glob(os.path.join(GNSS_LOG_DIR, ".rinex_*")):
+            if time.time() - os.path.getmtime(stale) > 3600:
+                shutil.rmtree(stale, ignore_errors=True)
+        if not gnssLogNameOk(name) or not name.endswith(".obs"):
+            raise ValueError("only GNSS_*.obs logs can be converted")
+        if marker and re.fullmatch(r"[A-Za-z0-9_-]{1,60}", marker) is None:
+            raise ValueError("marker name: use only letters, digits, '-' and '_' (max 60 characters)")
+        src = os.path.join(GNSS_LOG_DIR, name)
+        if not os.path.isfile(src):
+            raise ValueError("file not found")
+        convbin = shutil.which("convbin") or "/usr/local/bin/convbin"
+        stem = os.path.splitext(name)[0]
+        tmpdir = tempfile.mkdtemp(prefix=".rinex_", dir=GNSS_LOG_DIR)    # on the log drive, not the SD card
+        obs, nav = os.path.join(tmpdir, stem + ".obs"), os.path.join(tmpdir, stem + ".nav")
+        cmd = [convbin, "-r", "unicore", "-v", "3.04", "-od", "-os", "-oi", "-ot"] + \
+              _rinex_header_options(marker) + ["-o", obs, "-n", nav, src]
+        returncode = _spawn_and_wait(cmd, 1800)
+        print("GNSS convert: convbin exit {}".format(returncode), flush=True)
+        if returncode != 0 or not os.path.isfile(obs) or os.path.getsize(obs) == 0:
+            raise RuntimeError("no observations found in this file (convbin exit {}). The log must contain OBSVMB data".format(returncode))
+        epochs = 0
+        with open(obs, errors="replace") as f:
+            epochs = sum(1 for line in f if line.startswith(">"))
+        has_nav = os.path.isfile(nav) and os.path.getsize(nav) > 0
+        zip_name = stem + "_RINEX.zip"
+        with zipfile.ZipFile(os.path.join(GNSS_LOG_DIR, zip_name), "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(obs, os.path.basename(obs))
+            if has_nav:
+                z.write(nav, os.path.basename(nav))
+        result.update({"result": "ok", "file": zip_name, "epochs": epochs, "nav": has_nav})
+    except Exception as e:
+        result.update({"result": "error", "msg": str(e)})
+        print("GNSS log conversion failed: {}".format(e), flush=True)
+    finally:
+        if tmpdir:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+        gnss_convert_running = False
+        print("GNSS convert: done {}".format(name), flush=True)
+    socketio.emit("gnss log converted", json.dumps(result), namespace="/test")
+
+@socketio.on("convert gnss log", namespace="/test")
+def convertGnssLog(row):
+    global gnss_convert_running
+    if gnss_convert_running:
+        socketio.emit("gnss log converted", json.dumps({"result": "error", "msg": "another conversion is running"}), namespace="/test")
+        return
+    row = row if isinstance(row, dict) else {}
+    gnss_convert_running = True
+    socketio.start_background_task(_convert_gnss_log, str(row.get("name", "")), str(row.get("marker", "")).strip())
 
 @socketio.on("delete gnss log", namespace="/test")
 def deleteGnssLog(row):
     try:
-        filepath = os.path.join(GNSS_LOG_DIR, row["name"])
-        if os.path.exists(filepath):
-            os.remove(filepath)
-            print("GNSS log deleted: {}".format(filepath))
+        name = row.get("name") if isinstance(row, dict) else None
+        if not gnssLogNameOk(name):
+            print("Refused to delete GNSS log with name: {!r}".format(name), flush=True)
+        else:
+            filepath = os.path.join(GNSS_LOG_DIR, name)
+            if os.path.isfile(filepath):
+                os.remove(filepath)
+                print("GNSS log deleted: {}".format(filepath))
     except Exception as e:
         print("Error deleting GNSS log: {}".format(e))
     socketio.emit("gnss log deleted", {}, namespace="/test")

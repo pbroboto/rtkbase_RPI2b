@@ -246,6 +246,24 @@ LED behavior:
 - Green solid  = Internet + NTRIP OK
 - Any blinking = Problem with that system
 
+### Feature — RINEX button on the GNSS Logs page
+`.obs` logs (Unicore OBSVMB binary) get a RINEX button. The server (`convertGnssLog` /
+`_convert_gnss_log` in `web_app/server.py`, UI in `static/gnss_logs.js`) runs
+`convbin -r unicore -v 3.04 -od -os -oi -ot` in a temp folder on the log drive and zips
+`.obs` + `.nav` into `<log name>_RINEX.zip` next to the log.
+- **Converter:** the bundled RTKLIB 2.5.0 `convbin` (armv7l) lists `unicore` as an input format.
+  Tested only with an x86 RTKLIB-EX 2.5.1 build on a PC, not yet on the Pi or in the browser.
+- **Marker name:** typed in the "RINEX marker name" box (letters, digits, `-`, `_`, max 60),
+  default = `mnt_name_a`; remembered in the browser.
+- **ECEF:** the OBSVM log has no station position, so `APPROX POSITION XYZ` is computed from
+  `position` in settings.conf (lat lon ellipsoidal height) in plain Python and passed as `-hp`.
+  Not pyproj/coordinate_utils: a pyproj call can stall inside the gevent worker (seen on the M20 project).
+- **Always pass `-o`** when running convbin by hand: both the raw log and the RINEX obs end in `.obs`.
+- **Navigation data:** needs the ephemeris/ionosphere logs on COM1 (`GPSEPHB` ... `GALIONB` at 120 s,
+  added to `receiver_cfg/Unicore_UM980_rtcm3.cfg`, not yet applied to the receiver). Logs recorded
+  before that give an obs-only zip and the page warns "no navigation data".
+- `delete gnss log` now refuses names that are not plain `GNSS_*.obs` / `.zip` file names.
+
 ### Done
 - [x] Fan control (25x25mm 5V fan) — working, switches automatically at the temperature thresholds
 - [x] Fan circuit: P2N2222A + 330Ω + 1N4007, Pin2 (5V), BCM7 (GPIO519)
