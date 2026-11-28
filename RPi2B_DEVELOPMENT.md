@@ -274,7 +274,7 @@ user's Download folder. Code: `_make_rinex_zip`, `_convert_gnss_log`, `_convert_
   plain Python and passed as `-hp`. Not pyproj/coordinate_utils: pyproj can stall inside the gevent
   worker. Open question: whether the stored height is ellipsoidal or orthometric (geoid offset).
 - **Antenna height / offsets (shared form `templates/_rinex_form.html` + `static/rinex_form.js`):** vertical
-  height to the ARP, or slant to the edge of the CHCNav SHMP plate (`H = sqrt(slant^2 - R^2) - v`; defaults R = 124 mm, v = 0 because the
+  height to the ARP, or slant to the edge of the CHCNav SHMP plate (`H = sqrt(slant^2 - R^2) - v`; defaults R = 120 mm, v = 0 because the
   horizontal plate is attached at the ARP; DIY antenna label for reference: diameter 151.5, rim 51 above the ARP), plus E/N offsets. Passed to
   convbin as `-hd H/E/N` (RINEX ANTENNA: DELTA H/E/N). **L1 offset** field (`rinex_l1_offset`, default 51 mm for the DIY
   antenna) is added to H in both modes, so Delta H points at the L1 phase centre (header says so in a COMMENT line);
