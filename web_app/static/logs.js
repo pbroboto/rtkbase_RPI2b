@@ -19,8 +19,15 @@ window.operateEvents = {
             document.getElementById("rinex-msg").textContent = "Marker name: use only letters, digits, '-' and '_' (max 60 characters)";
             return;
         }
+        if (window.rinexBusy) {
+            document.getElementById("rinex-msg").textContent = "A conversion is already running, please wait...";
+            return;
+        }
         try { localStorage.setItem("rinex_marker_name", marker); } catch (err) {}
-        document.getElementById("rinex-msg").textContent = "Converting " + row.name + " to RINEX... (this can take a while for large files)";
+        window.rinexBusy = true;
+        document.getElementById("rinex-spin").style.display = "inline-block";
+        document.body.style.cursor = "progress";
+        document.getElementById("rinex-msg").textContent = "Converting " + row.name + " to RINEX... (this can take several minutes for large files, please wait)";
         socket.emit("convert ppk log", {name: row.name, marker: marker});
     }
 };
@@ -135,6 +142,9 @@ $(document).ready(function () {
         socket.on('ppk log converted', function(msg){
             var data = JSON.parse(msg);
             var msgElt = document.getElementById("rinex-msg");
+            window.rinexBusy = false;
+            document.getElementById("rinex-spin").style.display = "none";
+            document.body.style.cursor = "";
             if (data.result === "ok") {
                 msgElt.textContent = "RINEX ready: " + data.file + " (" + data.epochs + " epochs), downloading..." +
                     (data.nav ? "" : " Warning: no navigation data in this log, so no .P file.");

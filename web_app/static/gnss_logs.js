@@ -24,7 +24,14 @@ window.operateEvents = {
             document.getElementById("logging-msg").textContent = "Marker name: use only letters, digits, '-' and '_' (max 60 characters)";
             return;
         }
+        if (window.rinexBusy) {
+            document.getElementById("logging-msg").textContent = "A conversion is already running, please wait...";
+            return;
+        }
         try { localStorage.setItem("rinex_marker_name", marker); } catch (err) {}
+        window.rinexBusy = true;
+        document.getElementById("rinex-spin").style.display = "inline-block";
+        document.body.style.cursor = "progress";
         document.getElementById("logging-msg").textContent = "Converting " + row.name + " to RINEX... (this can take a while for large files)";
         socket.emit("convert gnss log", {name: row.name, marker: marker});
     },
@@ -195,6 +202,9 @@ $(document).ready(function () {
     socket.on("gnss log converted", function (msg) {
         var data = JSON.parse(msg);
         var msgElt = document.getElementById("logging-msg");
+        window.rinexBusy = false;
+        document.getElementById("rinex-spin").style.display = "none";
+        document.body.style.cursor = "";
         if (data.result === "ok") {
             msgElt.textContent = "RINEX ready: " + data.file + " (" + data.epochs + " epochs), downloading..." +
                 (data.nav ? "" : " Warning: no navigation data in this log, so no .P file. Enable the ephemeris logs (GPSEPHB, ...) on the receiver.");
