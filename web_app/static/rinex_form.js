@@ -6,15 +6,15 @@ function rxNum(id) {
     return isNaN(v) ? 0 : v;
 }
 
-// Delta H (m) written to RINEX: vertical height to the ARP, or computed from a slant measurement to the SHMP plate edge:
+// Delta H (m) written to RINEX = height to the ARP + L1 offset. The ARP height is the vertical height, or computed from a slant measurement to the SHMP plate edge:
 // H = sqrt(slant^2 - R^2) - v   (R = plate radius, v = plate height above the ARP (0 for the SHMP))
 function rxDeltaH() {
     var mode = document.querySelector('input[name="rx-mode"]:checked').value;
-    var h = rxNum("rx-height");
-    if (mode === "vertical") return h;
+    var h = rxNum("rx-height"), l1 = rxNum("rx-l1") / 1000;
+    if (mode === "vertical") return h + l1;
     var r = rxNum("rx-radius") / 1000, v = rxNum("rx-voff") / 1000;
     if (h <= r) return NaN;
-    return Math.sqrt(h * h - r * r) - v;
+    return Math.sqrt(h * h - r * r) - v + l1;
 }
 
 function rxUpdate() {
@@ -39,6 +39,7 @@ function rinexFormRead() {
         height: rxNum("rx-height"),
         radius: rxNum("rx-radius") / 1000,
         voff: rxNum("rx-voff") / 1000,
+        l1: rxNum("rx-l1") / 1000,
         east: rxNum("rx-east"),
         north: rxNum("rx-north")
     }};
@@ -50,7 +51,7 @@ function rinexFormInit(socket) {
     markerInput.addEventListener("input", function () {
         try { localStorage.setItem("rinex_marker_name", markerInput.value.trim()); } catch (err) {}
     });
-    ["rx-mode-v", "rx-mode-s", "rx-height", "rx-radius", "rx-voff", "rx-east", "rx-north"].forEach(function (id) {
+    ["rx-mode-v", "rx-mode-s", "rx-height", "rx-radius", "rx-voff", "rx-l1", "rx-east", "rx-north"].forEach(function (id) {
         document.getElementById(id).addEventListener("input", rxUpdate);
         document.getElementById(id).addEventListener("change", rxUpdate);
     });
@@ -60,6 +61,7 @@ function rinexFormInit(socket) {
         document.getElementById("rx-height").value = o.height;
         document.getElementById("rx-radius").value = +(o.radius * 1000).toFixed(2);
         document.getElementById("rx-voff").value = +(o.voff * 1000).toFixed(2);
+        document.getElementById("rx-l1").value = +(o.l1 * 1000).toFixed(2);
         document.getElementById("rx-east").value = o.east;
         document.getElementById("rx-north").value = o.north;
         rxUpdate();

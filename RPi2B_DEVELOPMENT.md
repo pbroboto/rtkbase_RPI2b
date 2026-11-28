@@ -276,7 +276,9 @@ user's Download folder. Code: `_make_rinex_zip`, `_convert_gnss_log`, `_convert_
 - **Antenna height / offsets (shared form `templates/_rinex_form.html` + `static/rinex_form.js`):** vertical
   height to the ARP, or slant to the edge of the CHCNav SHMP plate (`H = sqrt(slant^2 - R^2) - v`; defaults R = 124 mm, v = 0 because the
   horizontal plate is attached at the ARP; DIY antenna label for reference: diameter 151.5, rim 51 above the ARP), plus E/N offsets. Passed to
-  convbin as `-hd H/E/N` (RINEX ANTENNA: DELTA H/E/N). Saved in settings.conf `[main]`
+  convbin as `-hd H/E/N` (RINEX ANTENNA: DELTA H/E/N). **L1 offset** field (`rinex_l1_offset`, default 51 mm for the DIY
+  antenna) is added to H in both modes, so Delta H points at the L1 phase centre (header says so in a COMMENT line);
+  the header antenna stays ADVNULLANTENNA. Do not also define the PCO in the processing software. Saved in settings.conf `[main]`
   (`rinex_height_mode`, `rinex_height`, `rinex_slant_radius`, `rinex_slant_voff`, `rinex_delta_e`, `rinex_delta_n`,
   in metres) when a conversion starts and loaded with socket event `get rinex options`. Antenna type comes from the
   existing `antenna_info` setting (`-ha`). Server validation: `_rinex_ant_parse`.

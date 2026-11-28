@@ -1358,7 +1358,7 @@ def _llh_to_ecef_plain(lat, lon, height):
             (n * (1 - e2) + height) * math.sin(phi))
 
 RINEX_ANT_DEFAULTS = {"rinex_height_mode": "vertical", "rinex_height": "0", "rinex_slant_radius": "0.124",
-                      "rinex_slant_voff": "0", "rinex_delta_e": "0", "rinex_delta_n": "0"}
+                      "rinex_slant_voff": "0", "rinex_l1_offset": "0.051", "rinex_delta_e": "0", "rinex_delta_n": "0"}
 
 def _rinex_ant_load():
     """Antenna height/offsets last used for RINEX, from settings.conf [main] (defaults: CHCNav SHMP plate, R 124 mm, level with the ARP)."""
@@ -1369,7 +1369,7 @@ def _rinex_ant_load():
         except Exception:
             out[key] = default
     return {"mode": out["rinex_height_mode"], "height": float(out["rinex_height"]),
-            "radius": float(out["rinex_slant_radius"]), "voff": float(out["rinex_slant_voff"]),
+            "radius": float(out["rinex_slant_radius"]), "voff": float(out["rinex_slant_voff"]), "l1": float(out["rinex_l1_offset"]),
             "east": float(out["rinex_delta_e"]), "north": float(out["rinex_delta_n"])}
 
 def _rinex_ant_parse(ant):
@@ -1388,6 +1388,7 @@ def _rinex_ant_parse(ant):
         raise ValueError("antenna height: unknown mode")
     height, radius, voff = num("height", 0, 20), num("radius", 0, 0.5), num("voff", 0, 0.5)
     east, north = num("east", -10, 10), num("north", -10, 10)
+    l1 = num("l1", 0, 0.5)
     if mode == "slant":
         if height <= radius:
             raise ValueError("antenna height: the slant length must be longer than the rim radius")
@@ -1396,14 +1397,15 @@ def _rinex_ant_parse(ant):
             raise ValueError("antenna height: slant measurement gives a negative height")
     else:
         delta_h = height
+    delta_h += l1   # RINEX Delta H then points at the L1 phase centre (the antenna is a null antenna in the header)
     try:
         for key, val in (("rinex_height_mode", mode), ("rinex_height", repr(height)), ("rinex_slant_radius", repr(radius)),
-                         ("rinex_slant_voff", repr(voff)), ("rinex_delta_e", repr(east)), ("rinex_delta_n", repr(north))):
+                         ("rinex_slant_voff", repr(voff)), ("rinex_l1_offset", repr(l1)), ("rinex_delta_e", repr(east)), ("rinex_delta_n", repr(north))):
             rtkbaseconfig.update_setting("main", key, val, write_file=False)
         rtkbaseconfig.write_file()
     except Exception as e:
         print("RINEX: could not save the antenna values in settings.conf: {}".format(e), flush=True)
-    return (delta_h, east, north)
+    return (delta_h, east, north, l1)
 
 @socketio.on("get rinex options", namespace="/test")
 def getRinexOptions():
@@ -1429,7 +1431,9 @@ def _rinex_header_options(marker, delta=None):
     if cfg("main", "antenna_info"):
         opts += ["-ha", "0000/{}".format(cfg("main", "antenna_info"))]
     if delta:
-        opts += ["-hd", "/".join("{:.4f}".format(v) for v in delta)]
+        opts += ["-hd", "/".join("{:.4f}".format(v) for v in delta[:3])]
+        if len(delta) > 3 and delta[3] > 0:
+            opts += ["-hc", "Delta H includes L1 offset {:.4f} m above ARP".format(delta[3])]
     try:
         lat, lon, height = (float(v) for v in cfg("main", "position").split()[:3])
         opts += ["-hp", "/".join("{:.4f}".format(v) for v in _llh_to_ecef_plain(lat, lon, height))]
