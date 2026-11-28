@@ -11,29 +11,23 @@ function actionFormatter(value, row, index) {
     return value;
 }
 
-// Marker name typed by the user (RINEX header MARKER NAME). Remembered in the browser only.
-function getMarkerName() {
-    return document.getElementById("marker-name").value.trim();
-}
-
 window.operateEvents = {
     'click #gnsslog_convert': function (e, value, row, index) {
         e.preventDefault();
-        var marker = getMarkerName();
-        if (marker && !/^[A-Za-z0-9_-]{1,60}$/.test(marker)) {
-            document.getElementById("logging-msg").textContent = "Marker name: use only letters, digits, '-' and '_' (max 60 characters)";
+        var form = rinexFormRead();
+        if (form.error) {
+            document.getElementById("logging-msg").textContent = form.error;
             return;
         }
         if (window.rinexBusy) {
             document.getElementById("logging-msg").textContent = "A conversion is already running, please wait...";
             return;
         }
-        try { localStorage.setItem("rinex_marker_name", marker); } catch (err) {}
         window.rinexBusy = true;
         document.getElementById("rinex-spin").style.display = "inline-block";
         document.body.style.cursor = "progress";
         document.getElementById("logging-msg").textContent = "Converting " + row.name + " to RINEX... (this can take a while for large files)";
-        socket.emit("convert gnss log", {name: row.name, marker: marker});
+        socket.emit("convert gnss log", {name: row.name, marker: form.marker, ant: form.ant});
     },
     'click #gnsslog_delete': function (e, value, row, index) {
         document.querySelector('#filename').textContent = row.name;
@@ -88,13 +82,8 @@ $(document).ready(function () {
     namespace = "/test";
     socket = io.connect(namespace);
 
-    // Marker name: restore the saved one at once, and save every edit as it is typed
-    // (before, it was saved only when RINEX was clicked, so leaving the page lost it).
-    var markerInput = document.getElementById("marker-name");
-    try { markerInput.value = localStorage.getItem("rinex_marker_name") || ""; } catch (err) {}
-    markerInput.addEventListener("input", function () {
-        try { localStorage.setItem("rinex_marker_name", markerInput.value.trim()); } catch (err) {}
-    });
+    // marker name + antenna height/offsets (shared with the PPK Logs page)
+    rinexFormInit(socket);
 
     socket.on("connect", function () {
         socket.emit("browser connected", {data: "I'm connected"});

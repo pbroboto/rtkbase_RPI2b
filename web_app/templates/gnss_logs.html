@@ -46,15 +46,7 @@
         </div>
     </div>
 
-    <!-- RINEX options -->
-    <div class="row mb-2">
-        <div class="col-12 form-inline">
-            <label for="marker-name" class="mr-2 mb-0"><b>RINEX marker name</b></label>
-            <input id="marker-name" type="text" class="form-control form-control-sm mr-2" maxlength="60"
-                   pattern="[A-Za-z0-9_-]{1,60}" placeholder="e.g. ART31611" style="max-width: 16rem;">
-            <small class="text-muted">Written to the RINEX header (MARKER NAME). The station position (ECEF) is taken from the base coordinates in Settings.</small>
-        </div>
-    </div>
+    {% include "_rinex_form.html" %}
 
     <!-- File List Table -->
     <div class="row">
@@ -99,5 +91,6 @@
 {% block scripts %}
 {{super()}}
 <script type="text/javascript" src="{{ url_for('static', filename='lib/bootstrap-table-1.24.2.min.js') }}" charset="utf-8"></script>
+<script type="text/javascript" src="{{ url_for('static', filename='rinex_form.js', v=g.version) }}" charset="utf-8"></script>
 <script type="text/javascript" src="{{ url_for('static', filename='gnss_logs.js', v=g.version) }}" charset="utf-8"></script>
 {% endblock %}

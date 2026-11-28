@@ -246,23 +246,50 @@ LED behavior:
 - Green solid  = Internet + NTRIP OK
 - Any blinking = Problem with that system
 
-### Feature — RINEX button on the GNSS Logs page
-`.obs` logs (Unicore OBSVMB binary) get a RINEX button. The server (`convertGnssLog` /
-`_convert_gnss_log` in `web_app/server.py`, UI in `static/gnss_logs.js`) runs
-`convbin -r unicore -v 3.04 -od -os -oi -ot` in a temp folder on the log drive and zips
-`.obs` + `.nav` into `<log name>_RINEX.zip` next to the log.
-- **Converter:** the bundled RTKLIB 2.5.0 `convbin` (armv7l) lists `unicore` as an input format.
-  Tested only with an x86 RTKLIB-EX 2.5.1 build on a PC, not yet on the Pi or in the browser.
-- **Marker name:** typed in the "RINEX marker name" box (letters, digits, `-`, `_`, max 60),
-  default = `mnt_name_a`; remembered in the browser.
-- **ECEF:** the OBSVM log has no station position, so `APPROX POSITION XYZ` is computed from
-  `position` in settings.conf (lat lon ellipsoidal height) in plain Python and passed as `-hp`.
-  Not pyproj/coordinate_utils: a pyproj call can stall inside the gevent worker (seen on the M20 project).
-- **Always pass `-o`** when running convbin by hand: both the raw log and the RINEX obs end in `.obs`.
-- **Navigation data:** needs the ephemeris/ionosphere logs on COM1 (`GPSEPHB` ... `GALIONB` at 120 s,
-  added to `receiver_cfg/Unicore_UM980_rtcm3.cfg`, not yet applied to the receiver). Logs recorded
-  before that give an obs-only zip and the page warns "no navigation data".
-- `delete gnss log` now refuses names that are not plain `GNSS_*.obs` / `.zip` file names.
+### Feature — Convert to RINEX (pencil icon on GNSS Logs and PPK Logs)
+The pencil converts a log to RINEX 3.04, zips it and the browser downloads the zip to the
+user's Download folder. Code: `_make_rinex_zip`, `_convert_gnss_log`, `_convert_ppk_log` in
+`web_app/server.py`; UI in `static/gnss_logs.js` and `static/logs.js`.
+- **GNSS Logs:** raw UM980 logs are `GNSS_<timestamp>.bin` (older `.obs` still listed). Pencil on
+  `.bin`/`.obs` rows runs `convbin -r unicore`. Socket events `convert gnss log` / `gnss log converted`.
+- **PPK Logs:** pencil only on RTCM3 rows, runs `convbin -r rtcm3` (receiver options `-ro` from
+  `ntrip_a_receiver_options`). Events `convert ppk log` / `ppk log converted`. The old preset
+  dialog and `tools/convbin.sh` are no longer used by the UI. RINEX rows and `*_RINEX.zip` are
+  hidden from the list (`LogManager.updateAvailableLogs`).
+- **Zip contents:** `<stem>.<yy>O` (observations) and `<stem>.<yy>P` (mixed-system navigation,
+  only if non-empty). `yy` comes from `TIME OF FIRST OBS` (`.26O`, next year `.27O`). The
+  extension `.obs` is deliberately not used for RINEX. Zip is `<stem>_RINEX.zip` in the log folder;
+  old ones are removed on the next conversion. Work happens in a `.rinex_*` temp folder on the
+  log drive (stale ones older than 1 h are removed).
+- **Converter:** bundled RTKLIB 2.5.0 `convbin` (armv7l). Command:
+  `convbin -r <fmt> -v 3.04 -od -os -oi -ot` + header options, always with `-o`/`-n` explicit.
+  Unicore decoding tested with an x86 RTKLIB-EX 2.5.1 build on real logs. The PPK (RTCM3) path
+  ran to completion on the Pi 2B. Unicore on the Pi: not verified yet.
+- **Speed:** very slow on the Pi 2B (90-230 MB logs take many minutes; timeout 1800 s). Don't
+  restart `rtkbase_web` during a conversion. Only one conversion at a time (shared lock); the UI
+  shows a spinner and ignores repeat clicks. Planned: test on the Orange Pi Zero 3 (OPZ3).
+- **Marker name:** "RINEX marker name" box on both pages (letters, digits, `-`, `_`, max 60),
+  default `mnt_name_a`, saved in browser localStorage (`rinex_marker_name`) on every keystroke.
+- **ECEF:** `APPROX POSITION XYZ` computed from `position` in settings.conf (lat lon height) in
+  plain Python and passed as `-hp`. Not pyproj/coordinate_utils: pyproj can stall inside the gevent
+  worker. Open question: whether the stored height is ellipsoidal or orthometric (geoid offset).
+- **Antenna height / offsets (shared form `templates/_rinex_form.html` + `static/rinex_form.js`):** vertical
+  height to the ARP, or slant to the edge of the CHCNav SHMP plate (`H = sqrt(slant^2 - R^2) - v`; defaults R = 124 mm, v = 0 because the
+  horizontal plate is attached at the ARP; DIY antenna label for reference: diameter 151.5, rim 51 above the ARP), plus E/N offsets. Passed to
+  convbin as `-hd H/E/N` (RINEX ANTENNA: DELTA H/E/N). Saved in settings.conf `[main]`
+  (`rinex_height_mode`, `rinex_height`, `rinex_slant_radius`, `rinex_slant_voff`, `rinex_delta_e`, `rinex_delta_n`,
+  in metres) when a conversion starts and loaded with socket event `get rinex options`. Antenna type comes from the
+  existing `antenna_info` setting (`-ha`). Server validation: `_rinex_ant_parse`.
+- **Post-convbin work must yield:** epoch counting and zipping run in small steps with `time.sleep(0.01)`,
+  otherwise gunicorn kills the gevent worker (WORKER TIMEOUT) on the Pi 2B.
+- **Navigation data (UM980 .bin):** needs the ephemeris/ionosphere logs on COM1 (`GPSEPHB` ...
+  `GALIONB` at 120 s, added to `receiver_cfg/Unicore_UM980_rtcm3.cfg`, NOT yet sent to the live
+  receiver; never run `configure-gnss` on the live Onocoy station, it resets the receiver). Logs
+  recorded before that give an obs-only zip and the page warns "no navigation data".
+- Download routes: `/gnss_logs/download/<f>` and `/logs/download/<f>`. `delete gnss log` only
+  accepts plain `GNSS_*.bin|obs|zip` names.
+- **Deploy without reinstall:** `curl -fL -o <file> https://raw.githubusercontent.com/pbroboto/rtkbase_RPI2b/main/web_app/<file>`
+  then `sudo systemctl restart rtkbase_web` (does not interrupt the NTRIP stream).
 
 ### Done
 - [x] Fan control (25x25mm 5V fan) — working, switches automatically at the temperature thresholds

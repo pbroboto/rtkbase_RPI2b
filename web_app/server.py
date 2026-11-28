@@ -1357,7 +1357,62 @@ def _llh_to_ecef_plain(lat, lon, height):
             (n + height) * math.cos(phi) * math.sin(lam),
             (n * (1 - e2) + height) * math.sin(phi))
 
-def _rinex_header_options(marker):
+RINEX_ANT_DEFAULTS = {"rinex_height_mode": "vertical", "rinex_height": "0", "rinex_slant_radius": "0.124",
+                      "rinex_slant_voff": "0", "rinex_delta_e": "0", "rinex_delta_n": "0"}
+
+def _rinex_ant_load():
+    """Antenna height/offsets last used for RINEX, from settings.conf [main] (defaults: CHCNav SHMP plate, R 124 mm, level with the ARP)."""
+    out = {}
+    for key, default in RINEX_ANT_DEFAULTS.items():
+        try:
+            out[key] = rtkbaseconfig.get("main", key).strip("'") or default
+        except Exception:
+            out[key] = default
+    return {"mode": out["rinex_height_mode"], "height": float(out["rinex_height"]),
+            "radius": float(out["rinex_slant_radius"]), "voff": float(out["rinex_slant_voff"]),
+            "east": float(out["rinex_delta_e"]), "north": float(out["rinex_delta_n"])}
+
+def _rinex_ant_parse(ant):
+    """Validate the antenna values sent by the browser (metres), save them in settings.conf and
+    return (H, E, N) for the RINEX ANTENNA: DELTA H/E/N line. Slant: H = sqrt(slant^2 - R^2) - v."""
+    import math
+    if not isinstance(ant, dict):
+        return None
+    def num(key, lo, hi):
+        v = float(ant.get(key, 0))
+        if not (lo <= v <= hi) or math.isnan(v):
+            raise ValueError("antenna {}: value out of range".format(key))
+        return v
+    mode = ant.get("mode")
+    if mode not in ("vertical", "slant"):
+        raise ValueError("antenna height: unknown mode")
+    height, radius, voff = num("height", 0, 20), num("radius", 0, 0.5), num("voff", 0, 0.5)
+    east, north = num("east", -10, 10), num("north", -10, 10)
+    if mode == "slant":
+        if height <= radius:
+            raise ValueError("antenna height: the slant length must be longer than the rim radius")
+        delta_h = math.sqrt(height ** 2 - radius ** 2) - voff
+        if delta_h < 0:
+            raise ValueError("antenna height: slant measurement gives a negative height")
+    else:
+        delta_h = height
+    try:
+        for key, val in (("rinex_height_mode", mode), ("rinex_height", repr(height)), ("rinex_slant_radius", repr(radius)),
+                         ("rinex_slant_voff", repr(voff)), ("rinex_delta_e", repr(east)), ("rinex_delta_n", repr(north))):
+            rtkbaseconfig.update_setting("main", key, val, write_file=False)
+        rtkbaseconfig.write_file()
+    except Exception as e:
+        print("RINEX: could not save the antenna values in settings.conf: {}".format(e), flush=True)
+    return (delta_h, east, north)
+
+@socketio.on("get rinex options", namespace="/test")
+def getRinexOptions():
+    try:
+        socketio.emit("rinex options", json.dumps(_rinex_ant_load()), namespace="/test")
+    except Exception as e:
+        print("RINEX options: {}".format(e), flush=True)
+
+def _rinex_header_options(marker, delta=None):
     """convbin header options: marker name, receiver, antenna and the ECEF position from settings.conf.
     The Unicore OBSVM log does not contain the station position, so APPROX POSITION XYZ is
     filled in from the 'position' setting (lat lon ellipsoidal-height)."""
@@ -1373,6 +1428,8 @@ def _rinex_header_options(marker):
         opts += ["-hr", "0000/{}/{}".format(cfg("main", "receiver"), cfg("main", "receiver_firmware") or "?")]
     if cfg("main", "antenna_info"):
         opts += ["-ha", "0000/{}".format(cfg("main", "antenna_info"))]
+    if delta:
+        opts += ["-hd", "/".join("{:.4f}".format(v) for v in delta)]
     try:
         lat, lon, height = (float(v) for v in cfg("main", "position").split()[:3])
         opts += ["-hp", "/".join("{:.4f}".format(v) for v in _llh_to_ecef_plain(lat, lon, height))]
@@ -1403,7 +1460,7 @@ def gnssLogNameOk(name):
     return (isinstance(name, str) and os.path.basename(name) == name
             and re.fullmatch(r"GNSS_[A-Za-z0-9._-]+\.(bin|obs|zip)", name) is not None)
 
-def _make_rinex_zip(fmt, src, stem, marker, zip_path, extra_opts=()):
+def _make_rinex_zip(fmt, src, stem, marker, zip_path, extra_opts=(), delta=None):
     """Shared by the GNSS Logs and PPK Logs pages: convbin -r <fmt> <src> -> <stem>.yyO (+ <stem>.yyP when the
     log has ephemeris), zipped to zip_path. The work folder is created next to the zip (on the log drive,
     not the SD card) and always removed. Returns {"epochs": n, "nav": bool}; raises on failure."""
@@ -1414,7 +1471,7 @@ def _make_rinex_zip(fmt, src, stem, marker, zip_path, extra_opts=()):
     try:
         obs, nav = os.path.join(tmpdir, stem + ".rnxobs"), os.path.join(tmpdir, stem + ".nav")   # renamed to .yyO/.yyP below
         cmd = [convbin, "-r", fmt, "-v", "3.04", "-od", "-os", "-oi", "-ot"] + \
-              _rinex_header_options(marker) + list(extra_opts) + ["-o", obs, "-n", nav, src]
+              _rinex_header_options(marker, delta) + list(extra_opts) + ["-o", obs, "-n", nav, src]
         returncode = _spawn_and_wait(cmd, 1800)
         print("RINEX convert: convbin exit {}".format(returncode), flush=True)
         if returncode != 0 or not os.path.isfile(obs) or os.path.getsize(obs) == 0:
@@ -1469,7 +1526,7 @@ def _remove_old_rinex_zips(folder):
         if time.time() - os.path.getmtime(stale) > 3600:
             shutil.rmtree(stale, ignore_errors=True)
 
-def _convert_gnss_log(name, marker):
+def _convert_gnss_log(name, marker, ant=None):
     """Background task (GNSS Logs page): <name>.bin (Unicore OBSVMB) -> <stem>_RINEX.zip in GNSS_LOG_DIR."""
     global gnss_convert_running
     result = {"name": name}
@@ -1479,12 +1536,13 @@ def _convert_gnss_log(name, marker):
         if not gnssLogNameOk(name) or not name.endswith((".bin", ".obs")):
             raise ValueError("only GNSS_*.bin (or older GNSS_*.obs) logs can be converted")
         _check_marker(marker)
+        delta = _rinex_ant_parse(ant)
         src = os.path.join(GNSS_LOG_DIR, name)
         if not os.path.isfile(src):
             raise ValueError("file not found")
         stem = os.path.splitext(name)[0]
         zip_name = stem + "_RINEX.zip"
-        info = _make_rinex_zip("unicore", src, stem, marker, os.path.join(GNSS_LOG_DIR, zip_name))
+        info = _make_rinex_zip("unicore", src, stem, marker, os.path.join(GNSS_LOG_DIR, zip_name), delta=delta)
         result.update({"result": "ok", "file": zip_name}, **info)
     except Exception as e:
         result.update({"result": "error", "msg": str(e)})
@@ -1493,7 +1551,7 @@ def _convert_gnss_log(name, marker):
         gnss_convert_running = False
     socketio.emit("gnss log converted", json.dumps(result), namespace="/test")
 
-def _convert_ppk_log(name, marker):
+def _convert_ppk_log(name, marker, ant=None):
     """Background task (PPK Logs page): <name>.rtcm3 -> <stem>_RINEX.zip in the PPK log folder."""
     global gnss_convert_running
     import re
@@ -1505,6 +1563,7 @@ def _convert_ppk_log(name, marker):
         if re.fullmatch(r"[A-Za-z0-9._-]+\.rtcm3", name) is None or os.path.basename(name) != name:
             raise ValueError("only .rtcm3 logs can be converted")
         _check_marker(marker)
+        delta = _rinex_ant_parse(ant)
         src = os.path.join(folder, name)
         if not os.path.isfile(src):
             raise ValueError("file not found")
@@ -1517,7 +1576,7 @@ def _convert_ppk_log(name, marker):
                 extra = ["-ro", opts]
         except Exception:
             pass
-        info = _make_rinex_zip("rtcm3", src, stem, marker, os.path.join(folder, zip_name), extra)
+        info = _make_rinex_zip("rtcm3", src, stem, marker, os.path.join(folder, zip_name), extra, delta=delta)
         result.update({"result": "ok", "file": zip_name}, **info)
     except Exception as e:
         result.update({"result": "error", "msg": str(e)})
@@ -1534,7 +1593,7 @@ def convertPpkLog(row):
         return
     row = row if isinstance(row, dict) else {}
     gnss_convert_running = True
-    socketio.start_background_task(_convert_ppk_log, str(row.get("name", "")), str(row.get("marker", "")).strip())
+    socketio.start_background_task(_convert_ppk_log, str(row.get("name", "")), str(row.get("marker", "")).strip(), row.get("ant"))
 
 @socketio.on("convert gnss log", namespace="/test")
 def convertGnssLog(row):
@@ -1544,7 +1603,7 @@ def convertGnssLog(row):
         return
     row = row if isinstance(row, dict) else {}
     gnss_convert_running = True
-    socketio.start_background_task(_convert_gnss_log, str(row.get("name", "")), str(row.get("marker", "")).strip())
+    socketio.start_background_task(_convert_gnss_log, str(row.get("name", "")), str(row.get("marker", "")).strip(), row.get("ant"))
 
 @socketio.on("delete gnss log", namespace="/test")
 def deleteGnssLog(row):
