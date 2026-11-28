@@ -1421,11 +1421,13 @@ def _make_rinex_zip(fmt, src, stem, marker, zip_path, extra_opts=()):
             raise RuntimeError("no observations found in this file (convbin exit {})".format(returncode))
         epochs, year = 0, None
         with open(obs, errors="replace") as f:
-            for line in f:
+            for n, line in enumerate(f):
                 if line.startswith(">"):
                     epochs += 1
                 elif year is None and "TIME OF FIRST OBS" in line:
                     year = int(line.split()[0])
+                if n % 5000 == 0:
+                    time.sleep(0.01)   # let the gevent worker send its heartbeat (else gunicorn kills it: WORKER TIMEOUT)
         # RINEX file extensions: two-digit year + O (observation) / P (mixed-system navigation): .26O .26P, .27O ...
         yy = (year or time.gmtime().tm_year) % 100
         obs_final = os.path.join(tmpdir, "{}.{:02d}O".format(stem, yy))
@@ -1438,7 +1440,15 @@ def _make_rinex_zip(fmt, src, stem, marker, zip_path, extra_opts=()):
             files.append(nav_final)
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
             for f in files:
-                z.write(f, os.path.basename(f))
+                # copy in small chunks and yield in between: a single z.write() of a big file blocks the
+                # gevent worker for longer than the gunicorn timeout on a slow board (Pi 2B)
+                with open(f, "rb") as src_f, z.open(os.path.basename(f), "w", force_zip64=True) as dst:
+                    while True:
+                        chunk = src_f.read(262144)
+                        if not chunk:
+                            break
+                        dst.write(chunk)
+                        time.sleep(0.01)
         return {"epochs": epochs, "nav": has_nav}
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
