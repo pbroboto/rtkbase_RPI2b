@@ -272,8 +272,9 @@ user's Download folder. Code: `_make_rinex_zip`, `_convert_gnss_log`, `_convert_
   log drive (stale ones older than 1 h are removed).
 - **Converter:** bundled RTKLIB 2.5.0 `convbin` (armv7l). Command:
   `convbin -r <fmt> -v 3.04 -od -os -oi -ot` + header options, always with `-o`/`-n` explicit.
-  Unicore decoding tested with an x86 RTKLIB-EX 2.5.1 build on real logs. The PPK (RTCM3) path
-  ran to completion on the Pi 2B. Unicore on the Pi: not verified yet.
+  Verified on the Pi 2B (2026-11-29): PPK (RTCM3) log -> `.26O` + `.26P`, and UM980 `.bin` -> `.26O` + `.26P`
+  (bundled convbin 2.5.0 decodes Unicore; header has GPS/GLO/GAL/QZS/SBAS/BDS/NavIC). Not yet tried in
+  TBC / Leica Infinity.
 - **Speed:** very slow on the Pi 2B (90-230 MB logs take many minutes; timeout 1800 s). Don't
   restart `rtkbase_web` during a conversion. Only one conversion at a time (shared lock); the UI
   shows a spinner and ignores repeat clicks. Planned: test on the Orange Pi Zero 3 (OPZ3).
@@ -294,9 +295,14 @@ user's Download folder. Code: `_make_rinex_zip`, `_convert_gnss_log`, `_convert_
 - **Post-convbin work must yield:** epoch counting and zipping run in small steps with `time.sleep(0.01)`,
   otherwise gunicorn kills the gevent worker (WORKER TIMEOUT) on the Pi 2B.
 - **Navigation data (UM980 .bin):** needs the ephemeris/ionosphere logs on COM1 (`GPSEPHB` ...
-  `GALIONB` at 120 s, added to `receiver_cfg/Unicore_UM980_rtcm3.cfg`, NOT yet sent to the live
-  receiver; never run `configure-gnss` on the live Onocoy station, it resets the receiver). Logs
-  recorded before that give an obs-only zip and the page warns "no navigation data".
+  `GALIONB` at 120 s, in `receiver_cfg/Unicore_UM980_rtcm3.cfg`). **One-time receiver setup, not needed per log.**
+  They switch on ephemeris output on COM1; the receiver keeps them while powered, so every later log has
+  navigation data. Sent once by hand on 2026-11-29 (logger stopped): `printf "<LOG> COM1 120\r\n" > /dev/ttyUSB0`.
+  They are LOST on a receiver power cycle or reset until `SAVECONFIG` is sent (not sent yet), and `configure-gnss`
+  (run by `str2str_tcp` on start; it resets the receiver) re-applies only the Pi's own cfg file. Never run it on
+  the live Onocoy station. Symptom of lost lines: obs-only zip and the page warns "no navigation data".
+  Check a log by message-id count: id 12 = OBSVMB, other ids = ephemeris.
+  Enter the real antenna height before converting: Delta H is height + L1 offset (0 height gives only 0.051).
 - Download routes: `/gnss_logs/download/<f>` and `/logs/download/<f>`. `delete gnss log` only
   accepts plain `GNSS_*.bin|obs|zip` names.
 - **Deploy without reinstall:** `curl -fL -o <file> https://raw.githubusercontent.com/pbroboto/rtkbase_RPI2b/main/web_app/<file>`
