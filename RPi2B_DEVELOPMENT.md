@@ -246,6 +246,15 @@ LED behavior:
 - Green solid  = Internet + NTRIP OK
 - Any blinking = Problem with that system
 
+### Versioning (fork)
+- The version shown in the web UI footer is `version=` in `[general]` of `settings.conf` (read at runtime; copied from
+  `settings.conf.default` at install). Fork scheme: `3.2.0-rpi2.N`. Bump `N` for each deployment worth labelling, in
+  `settings.conf.default` (new installs) and in the Pi's `settings.conf`, then restart `rtkbase_web`:
+  `sed -i 's/^version=.*/version=3.2.0-rpi2.2/' /home/rtkbase/rtkbase/settings.conf`
+- Keep the string free of the letter `b`: the update check cuts the version at the first `b` (beta handling).
+- `checkpoint_version=0` blocks the upstream update offer ("check update" compares with Stefal/rtkbase releases and
+  would replace the fork's files). Add a CHANGELOG entry and a git tag (`git tag v3.2.0-rpi2.N && git push --tags`) per version.
+
 ### Feature — Convert to RINEX (pencil icon on GNSS Logs and PPK Logs)
 The pencil converts a log to RINEX 3.04, zips it and the browser downloads the zip to the
 user's Download folder. Code: `_make_rinex_zip`, `_convert_gnss_log`, `_convert_ppk_log` in

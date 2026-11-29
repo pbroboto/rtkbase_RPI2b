@@ -2,9 +2,9 @@
 
 [general]
 # Version
-version=2.7.0
-# Rtkbase upgrade mandatory "checkpoint"
-checkpoint_version=2.8.0
+version=3.2.0-rpi2.1
+# Rtkbase upgrade mandatory "checkpoint". 0 = never offer the upstream (Stefal/rtkbase) updates in this fork
+checkpoint_version=0
 # User who runs str2str_file service
 user=
 # NTRIP caster program

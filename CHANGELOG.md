@@ -1,5 +1,25 @@
 # Changelog
 
+## [3.2.0-rpi2.1] - 2026-11-29
+Fork version for the Raspberry Pi 2 Model B + Unicore UM980 build (upstream base: RTKBase 2.7.0).
+
+### Added
+- GUI -> GNSS Logs and PPK Logs: the pencil icon converts a log to RINEX 3.04 and the browser downloads a zip
+  with `.yyO` (observations) and `.yyP` (navigation, when the log has ephemeris). GNSS Logs converts the UM980
+  Unicore binary (OBSVMB); PPK Logs converts the RTCM3 log.
+- RINEX header form: marker name, antenna height (vertical to the ARP, or slant to the CHCNav SHMP plate), L1 offset
+  and E/N offsets, written as ANTENNA: DELTA H/E/N. Saved in `settings.conf`. APPROX POSITION XYZ is computed
+  from the base position.
+- Spinner and busy cursor while a conversion runs.
+- `receiver_cfg/Unicore_UM980_rtcm3.cfg`: ephemeris and ionosphere logs on COM1 so that the GNSS Logs conversion can make a `.yyP`.
+
+### Changed
+- Raw UM980 logs are now named `GNSS_<timestamp>.bin` (was `.obs`).
+- `checkpoint_version=0`: the web UI no longer offers upstream RTKBase updates, which would overwrite this fork.
+
+### Fixed
+- RINEX conversion no longer gets the web worker killed by gunicorn on slow boards (yield while counting epochs and zipping).
+
 ## [2.7.0] - 2025-11-28
 
 ### Added
