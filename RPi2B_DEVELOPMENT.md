@@ -298,7 +298,8 @@ user's Download folder. Code: `_make_rinex_zip`, `_convert_gnss_log`, `_convert_
   `GALIONB` at 120 s, in `receiver_cfg/Unicore_UM980_rtcm3.cfg`). **One-time receiver setup, not needed per log.**
   They switch on ephemeris output on COM1; the receiver keeps them while powered, so every later log has
   navigation data. Sent once by hand on 2026-11-29 (logger stopped): `printf "<LOG> COM1 120\r\n" > /dev/ttyUSB0`.
-  They are LOST on a receiver power cycle or reset until `SAVECONFIG` is sent (not sent yet), and `configure-gnss`
+  `SAVECONFIG` sent on 2026-11-29 (`printf "SAVECONFIG\r\n" > /dev/ttyUSB0`), so they should survive a power cycle (not
+  yet confirmed after one). After a receiver reset they are lost again unless re-sent, and `configure-gnss`
   (run by `str2str_tcp` on start; it resets the receiver) re-applies only the Pi's own cfg file. Never run it on
   the live Onocoy station. Symptom of lost lines: obs-only zip and the page warns "no navigation data".
   Check a log by message-id count: id 12 = OBSVMB, other ids = ephemeris.
